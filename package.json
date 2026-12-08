@@ -1,20 +1,31 @@
 {
   "name": "fish-fix",
   "version": "0.1.0",
-  "description": "FIX protocol client SDK for Node.js",
+  "description": "Fast, zero-dependency FIX protocol client for Node.js and TypeScript: connect to brokers, send orders and read ExecutionReports over TCP or TLS.",
   "keywords": [
     "fix",
     "fix-protocol",
+    "fix-client",
+    "fix-engine",
     "fix44",
+    "fix42",
+    "fixt",
+    "financial-information-exchange",
     "trading",
+    "algorithmic-trading",
+    "order-management",
+    "execution-report",
+    "broker",
+    "low-latency",
     "fintech",
-    "financial-information-exchange"
+    "nodejs",
+    "typescript"
   ],
   "license": "MIT",
   "author": "Min Si Thu",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/<owner>/Fish-FIX.git"
+    "url": "git+https://github.com/MinSiThu/Fish-FIX.git"
   },
   "type": "module",
   "main": "./dist/index.cjs",
@@ -68,5 +79,9 @@
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.75.0",
     "vitest": "^5.1.2"
+  },
+  "homepage": "https://github.com/MinSiThu/Fish-FIX#readme",
+  "bugs": {
+    "url": "https://github.com/MinSiThu/Fish-FIX/issues"
   }
 }
