@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 912 368" width="912" height="368" role="img" aria-label="Terminal: fish-fix sends four orders to a live FIX 4.4 sandbox and receives an ExecutionReport for each">
+  <title>fish-fix placing buy and sell orders on a live FIX sandbox</title>
+  <style>
+  text { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace; font-size: 14px; white-space: pre; }
+  .typing { transform-box: fill-box; transform-origin: left; animation: type 12s steps(43) infinite; }
+  @keyframes type { 0%, 2.50% { transform: scaleX(0); } 12.50%, 100% { transform: scaleX(1); } }
+  .cursor { animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .screen { animation: screen 12s infinite; }
+  @keyframes screen { 0%, 94% { opacity: 1; } 97%, 100% { opacity: 0; } }
+  .l0 { opacity: 0; animation: l0 12s infinite; }
+  @keyframes l0 { 0%, 16.67% { opacity: 0; transform: translateY(4px); } 17.92%, 100% { opacity: 1; transform: none; } }
+  .l1 { opacity: 0; animation: l1 12s infinite; }
+  @keyframes l1 { 0%, 21.67% { opacity: 0; transform: translateY(4px); } 22.92%, 100% { opacity: 1; transform: none; } }
+  .l2 { opacity: 0; animation: l2 12s infinite; }
+  @keyframes l2 { 0%, 22.92% { opacity: 0; transform: translateY(4px); } 24.17%, 100% { opacity: 1; transform: none; } }
+  .l3 { opacity: 0; animation: l3 12s infinite; }
+  @keyframes l3 { 0%, 24.17% { opacity: 0; transform: translateY(4px); } 25.42%, 100% { opacity: 1; transform: none; } }
+  .l4 { opacity: 0; animation: l4 12s infinite; }
+  @keyframes l4 { 0%, 25.42% { opacity: 0; transform: translateY(4px); } 26.67%, 100% { opacity: 1; transform: none; } }
+  .l5 { opacity: 0; animation: l5 12s infinite; }
+  @keyframes l5 { 0%, 32.50% { opacity: 0; transform: translateY(4px); } 33.75%, 100% { opacity: 1; transform: none; } }
+  .l6 { opacity: 0; animation: l6 12s infinite; }
+  @keyframes l6 { 0%, 35.00% { opacity: 0; transform: translateY(4px); } 36.25%, 100% { opacity: 1; transform: none; } }
+  .l7 { opacity: 0; animation: l7 12s infinite; }
+  @keyframes l7 { 0%, 37.50% { opacity: 0; transform: translateY(4px); } 38.75%, 100% { opacity: 1; transform: none; } }
+  .l8 { opacity: 0; animation: l8 12s infinite; }
+  @keyframes l8 { 0%, 40.00% { opacity: 0; transform: translateY(4px); } 41.25%, 100% { opacity: 1; transform: none; } }
+  .end { opacity: 0; animation: endc 12s infinite; }
+  @keyframes endc { 0%, 43.33% { opacity: 0; } 44.17%, 100% { opacity: 1; } }
+</style>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0F172A"/>
+      <stop offset="1" stop-color="#0B1120"/>
+    </linearGradient>
+    <mask id="typemask"><rect class="typing" x="48" y="66" width="365.5" height="26" fill="#fff"/></mask>
+  </defs>
+  <rect x="0.5" y="0.5" width="911" height="367" rx="14" fill="url(#bg)" stroke="#1E293B"/>
+  <rect x="0.5" y="0.5" width="911" height="40" rx="14" fill="#111C33"/>
+  <rect x="0.5" y="26" width="911" height="15" fill="#111C33"/>
+  <line x1="0" y1="40.5" x2="912" y2="40.5" stroke="#1E293B"/>
+  <circle cx="24" cy="20" r="6" fill="#F87171"/>
+  <circle cx="44" cy="20" r="6" fill="#FBBF24"/>
+  <circle cx="64" cy="20" r="6" fill="#34D399"/>
+  <text x="456" y="25" text-anchor="middle" fill="#94A3B8" style="font-size:13px">fish-fix · live FIX 4.4 sandbox</text>
+  <g class="screen">
+    <text x="28" y="84"><tspan fill="#4ADE80">❯</tspan></text>
+    <text x="48" y="84" mask="url(#typemask)"><tspan fill="#E2E8F0">npm run example examples/02-buy-and-sell.ts</tspan></text>
+    <text class="l0" x="28" y="132"><tspan fill="#4ADE80">Logged on.</tspan></text>
+    <text class="l1" x="28" y="156"><tspan fill="#22D3EE">→ sent </tspan><tspan fill="#E2E8F0">buy-mxer21ri-1</tspan><tspan fill="#64748B"> as MsgSeqNum </tspan><tspan fill="#FACC15">2</tspan></text>
+    <text class="l2" x="28" y="180"><tspan fill="#22D3EE">→ sent </tspan><tspan fill="#E2E8F0">sell-mxer21ri-2</tspan><tspan fill="#64748B"> as MsgSeqNum </tspan><tspan fill="#FACC15">3</tspan></text>
+    <text class="l3" x="28" y="204"><tspan fill="#22D3EE">→ sent </tspan><tspan fill="#E2E8F0">buy-mxer21ri-3</tspan><tspan fill="#64748B"> as MsgSeqNum </tspan><tspan fill="#FACC15">4</tspan></text>
+    <text class="l4" x="28" y="228"><tspan fill="#22D3EE">→ sent </tspan><tspan fill="#E2E8F0">sell-mxer21ri-4</tspan><tspan fill="#64748B"> as MsgSeqNum </tspan><tspan fill="#FACC15">5</tspan></text>
+    <text class="l5" x="28" y="252"><tspan fill="#60A5FA">  ← </tspan><tspan fill="#64748B">buy-mxer21ri-1: </tspan><tspan fill="#4ADE80">Buy</tspan><tspan fill="#E2E8F0"> 100 MSFT @ 410.00 </tspan><tspan fill="#22D3EE">→ New</tspan><tspan fill="#64748B">, status New, filled 0, open 100 (broker OrderID 206)</tspan></text>
+    <text class="l6" x="28" y="276"><tspan fill="#60A5FA">  ← </tspan><tspan fill="#64748B">sell-mxer21ri-2: </tspan><tspan fill="#F472B6">Sell</tspan><tspan fill="#E2E8F0"> 50 GOOGL @ 175.50 </tspan><tspan fill="#22D3EE">→ New</tspan><tspan fill="#64748B">, status New, filled 0, open 50 (broker OrderID 207)</tspan></text>
+    <text class="l7" x="28" y="300"><tspan fill="#60A5FA">  ← </tspan><tspan fill="#64748B">buy-mxer21ri-3: </tspan><tspan fill="#4ADE80">Buy</tspan><tspan fill="#E2E8F0"> 10 TSLA @ market </tspan><tspan fill="#22D3EE">→ New</tspan><tspan fill="#64748B">, status New, filled 0, open 10 (broker OrderID 208)</tspan></text>
+    <text class="l8" x="28" y="324"><tspan fill="#60A5FA">  ← </tspan><tspan fill="#64748B">sell-mxer21ri-4: </tspan><tspan fill="#F472B6">Sell</tspan><tspan fill="#E2E8F0"> 25 NVDA @ market </tspan><tspan fill="#22D3EE">→ New</tspan><tspan fill="#64748B">, status New, filled 0, open 25 (broker OrderID 209)</tspan></text>
+    <text class="end" x="28" y="348"><tspan fill="#4ADE80">❯</tspan> <tspan class="cursor" fill="#E2E8F0">▋</tspan></text>
+  </g>
+</svg>
