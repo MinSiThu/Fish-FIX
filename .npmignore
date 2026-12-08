@@ -1,0 +1,6 @@
+# "files" in package.json is the allowlist; this is a safety net.
+src
+test
+examples
+.github
+*.config.ts
