@@ -8,7 +8,6 @@ import { existsSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   createClient,
-  Message,
   MsgType,
   OrdStatus,
   SessionState,
@@ -21,22 +20,6 @@ import { placeOrder } from '../helpers/orders.js';
 
 const enabled = process.env.FIX_INTEGRATION === '1';
 if (enabled && existsSync('.env')) process.loadEnvFile('.env');
-
-function waitForMessage(session: Session, match: (m: Msg) => boolean, timeoutMs = 10_000) {
-  return new Promise<Msg>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      session.off('message', onMessage);
-      reject(new Error('Timed out waiting for message'));
-    }, timeoutMs);
-    const onMessage = (m: Msg) => {
-      if (!match(m)) return;
-      clearTimeout(timer);
-      session.off('message', onMessage);
-      resolve(m);
-    };
-    session.on('message', onMessage);
-  });
-}
 
 describe.skipIf(!enabled)('live counterparty', () => {
   let session: Session;
@@ -54,7 +37,21 @@ describe.skipIf(!enabled)('live counterparty', () => {
       resetSeqNumOnLogon: true,
     });
     session.on('error', (e) => errors.push(e));
+    let brokerLogout: Msg | undefined;
+    session.on('logout', (m) => (brokerLogout = m));
     await session.logon();
+
+    // Some sandboxes accept the Logon and then end the session at once (expired or
+    // rate-limited credentials). Report that as one clear failure instead of many.
+    await new Promise((r) => setTimeout(r, 1_500));
+    if (session.state !== SessionState.LoggedOn) {
+      const reason = brokerLogout?.get(Tag.Text);
+      throw new Error(
+        `The counterparty ended the session right after logon` +
+          `${reason ? ` ("${reason}")` : ' without giving a reason'}. ` +
+          'The sandbox session may have expired or hit a usage limit: get fresh details and update .env.',
+      );
+    }
   }, 20_000);
 
   afterAll(async () => {
@@ -66,26 +63,15 @@ describe.skipIf(!enabled)('live counterparty', () => {
   });
 
   it('acknowledges a limit order with an ExecutionReport (New)', async () => {
-    const clOrdId = `it-${Date.now()}`;
-    const report = waitForMessage(
-      session,
-      (m) => m.msgType === MsgType.ExecutionReport && m.get(Tag.ClOrdID) === clOrdId,
-    );
-    await session.send(
-      new Message(MsgType.NewOrderSingle)
-        .set(Tag.ClOrdID, clOrdId)
-        .set(Tag.Symbol, 'AAPL')
-        .set(Tag.Side, 1)
-        .set(Tag.OrderQty, 100)
-        .set(Tag.OrdType, 2)
-        .set(Tag.Price, '1.00')
-        .set(Tag.TimeInForce, 0)
-        .set(Tag.TransactTime, new Date()),
-    );
-    const er = await report;
-    expect(er.get(39)).toBe('0'); // OrdStatus = New
+    const er = await placeOrder(session, `it-${Date.now()}`, {
+      symbol: 'AAPL',
+      side: Side.Buy,
+      qty: 100,
+      price: '1.00',
+    });
+    expect(er.get(Tag.OrdStatus)).toBe(OrdStatus.New);
     expect(er.get(Tag.Symbol)).toBe('AAPL');
-    expect(er.get(37)).toBeTruthy(); // OrderID
+    expect(er.get(Tag.OrderID)).toBeTruthy();
   }, 15_000);
 
   describe.each([
@@ -143,9 +129,7 @@ describe.skipIf(!enabled)('live counterparty', () => {
       };
       session.on('adminMessage', onAdmin);
     });
-    await (session as unknown as { sendRaw(m: Message): Promise<number> }).sendRaw(
-      new Message(MsgType.TestRequest).set(Tag.TestReqID, id),
-    );
+    session.sendTestRequest(id);
     await expect(hb).resolves.toBeDefined();
   }, 15_000);
 

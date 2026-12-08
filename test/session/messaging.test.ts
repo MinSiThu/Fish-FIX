@@ -43,6 +43,20 @@ describe('Session outbound', () => {
     expect(sent(transport).map((m) => m.seqNum)).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
+  it('sendTestRequest() sends a TestRequest and returns its id', async () => {
+    const { session, transport } = await loggedOnSession();
+    expect(session.sendTestRequest('ping-1')).toBe('ping-1');
+    const msg = sent(transport).at(-1)!;
+    expect(msg.msgType).toBe(MsgType.TestRequest);
+    expect(msg.get(Tag.TestReqID)).toBe('ping-1');
+    expect(session.sendTestRequest()).toMatch(/^TEST-\d+$/);
+  });
+
+  it('sendTestRequest() refuses before logon', () => {
+    const { session } = newSession();
+    expect(() => session.sendTestRequest()).toThrow(FixSessionError);
+  });
+
   it('emits outbound with the encoded bytes', async () => {
     const { session, transport } = await loggedOnSession();
     const out: Buffer[] = [];

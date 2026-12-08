@@ -67,14 +67,46 @@ describe('createClient end-to-end over TCP', () => {
   it('round-trips a TestRequest/Heartbeat through the acceptor', async () => {
     const c = connect();
     await c.logon();
-    // Use the low-level path the heartbeat timer uses: inject a TestRequest as an app would.
     const hb = new Promise<Msg>((r) =>
       c.on('adminMessage', (m) => m.msgType === MsgType.Heartbeat && r(m)),
     );
-    await (c as unknown as { sendRaw(m: Message): Promise<number> }).sendRaw(
-      new Message(MsgType.TestRequest).set(Tag.TestReqID, 'abc'),
-    );
+    expect(c.sendTestRequest('abc')).toBe('abc');
     expect((await hb).get(Tag.TestReqID)).toBe('abc');
+  });
+
+  it('shuts down cleanly when the counterparty logs out right after logon', async () => {
+    acceptor.logoutAfterLogon = true;
+    const c = connect();
+    const errors: Error[] = [];
+    const logouts: unknown[] = [];
+    c.on('error', (e) => errors.push(e));
+    c.on('logout', (m) => logouts.push(m));
+    await c.logon();
+    await new Promise((r) => setTimeout(r, 100));
+
+    // Sending in the closing window fails fast and synchronously-clear, not with a
+    // later "write after end" stream error.
+    await expect(c.send(new Message(MsgType.NewOrderSingle))).rejects.toThrow(/state/);
+    expect(() => c.sendTestRequest()).toThrow(/state/);
+    await c.logout();
+
+    expect(c.state).toBe(SessionState.Disconnected);
+    expect(logouts).toHaveLength(1);
+    expect(errors).toEqual([]);
+  });
+
+  it('can log on again immediately after the counterparty logs out', async () => {
+    acceptor.logoutAfterLogon = true;
+    const c = connect();
+    c.on('error', () => undefined);
+    await c.logon();
+    acceptor.logoutAfterLogon = false;
+    await c.logon(); // reconnects while the old socket may still be closing
+    await new Promise((r) => setTimeout(r, 200)); // let any stale close event arrive
+    expect(c.state).toBe(SessionState.LoggedOn);
+    const report = new Promise<Msg>((r) => c.once('message', r));
+    await c.send(new Message(MsgType.NewOrderSingle).set(Tag.ClOrdID, 'again'));
+    expect((await report).get(Tag.ClOrdID)).toBe('again');
   });
 
   it('rejects logon when the acceptor is not running', async () => {

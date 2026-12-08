@@ -12,7 +12,16 @@ export type FixClientOptions = SessionOptions & TcpTransportOptions;
  * await client.logon();
  */
 export function createClient(options: FixClientOptions): Session {
-  const { host, port, tls, connectTimeoutMs, ...sessionOptions } = options;
-  const transport = new TcpTransport({ host, port, tls, connectTimeoutMs });
+  const { host, port, tls, connectTimeoutMs, noDelay, keepAlive, localAddress, ...sessionOptions } =
+    options;
+  const transport = new TcpTransport({
+    host,
+    port,
+    tls,
+    connectTimeoutMs,
+    noDelay,
+    keepAlive,
+    localAddress,
+  });
   return new Session(transport, sessionOptions);
 }

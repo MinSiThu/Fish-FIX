@@ -10,6 +10,12 @@ import { SessionState, type SessionEvents, type SessionOptions } from './types.j
 /**
  * Initiator-side FIX session: logon/logout, heartbeats, test requests,
  * sequence-number tracking, gap detection and resend handling.
+ *
+ * Latency design: sequence numbers live in memory (loaded from the store at logon), so
+ * send() encodes and writes to the socket synchronously, with no awaits or queues on the
+ * hot path. Store writes are *issued* before the socket write but not awaited: a
+ * synchronous store (MemoryStore, or one using sync file I/O) is fully up to date before
+ * the bytes leave; an asynchronous store must apply calls in the order it receives them.
  */
 export class Session extends EventEmitter<SessionEvents> {
   private readonly parser = new FixParser();
@@ -24,13 +30,16 @@ export class Session extends EventEmitter<SessionEvents> {
   /** True once 'logout' has been emitted for the current logon, so it fires exactly once. */
   private logoutEmitted = true;
   private heartbeatTimer: NodeJS.Timeout | undefined;
-  /** Inbound processing is async (store I/O); this chain keeps it strictly ordered. */
-  private inboundQueue: Promise<void> = Promise.resolve();
+  /** In-memory sequence numbers; the store is the durable copy. Loaded at logon. */
+  private nextSenderSeq = 1;
+  private nextTargetSeq = 1;
+  /** The most recent store write, so resend handling can wait for persistence to settle. */
+  private lastStoreWrite: Promise<void> = Promise.resolve();
   /**
-   * Outbound sends are serialized: reading the next MsgSeqNum, persisting it and writing
-   * must be atomic, or concurrent send() calls would reuse the same sequence number.
+   * Inbound messages are processed synchronously. Only resend handling is async; while it
+   * runs, later messages queue behind it here so processing order is preserved.
    */
-  private outboundQueue: Promise<unknown> = Promise.resolve();
+  private inboundBusy: Promise<void> | undefined;
 
   constructor(
     private readonly transport: Transport,
@@ -45,11 +54,7 @@ export class Session extends EventEmitter<SessionEvents> {
     transport.on('data', (chunk) => this.parser.push(chunk));
     transport.on('close', () => this.onDisconnect());
     transport.on('error', (err) => this.emit('error', err));
-    this.parser.on('message', (msg, raw) => {
-      this.inboundQueue = this.inboundQueue
-        .then(() => this.onMessage(msg, raw))
-        .catch((err: Error) => void this.emit('error', err));
-    });
+    this.parser.on('message', (msg, raw) => this.dispatch(msg, raw));
     this.parser.on('error', (err) => this.emit('error', err));
   }
 
@@ -61,6 +66,8 @@ export class Session extends EventEmitter<SessionEvents> {
   async logon(): Promise<Message> {
     if (!this.transport.connected) await this.transport.connect();
     if (this.options.resetSeqNumOnLogon) await this.store.reset();
+    this.nextSenderSeq = await this.store.getNextSenderSeqNum();
+    this.nextTargetSeq = await this.store.getNextTargetSeqNum();
 
     const logon = new Message(MsgType.Logon)
       .set(Tag.EncryptMethod, 0)
@@ -75,7 +82,7 @@ export class Session extends EventEmitter<SessionEvents> {
         ? new FixSessionError(`Logon rejected: ${msg.get(Tag.Text) ?? 'no reason given'}`)
         : undefined,
     );
-    await this.sendRaw(logon);
+    this.sendRaw(logon);
     this.setState(SessionState.LogonSent);
     return response;
   }
@@ -89,21 +96,28 @@ export class Session extends EventEmitter<SessionEvents> {
     const logout = new Message(MsgType.Logout);
     if (reason) logout.set(Tag.Text, reason);
     const response = this.waitFor('logout', 'Logout').catch(() => undefined);
-    await this.sendRaw(logout);
+    this.sendRaw(logout);
     this.setState(SessionState.LogoutSent);
     await response;
     await this.disconnect();
   }
 
-  /** Close the transport and resolve once it has actually closed. */
+  /**
+   * Close the transport and resolve once it has actually closed. Uses the session state
+   * rather than `transport.connected`, which turns false as soon as closing starts.
+   */
   private disconnect(): Promise<void> {
-    if (!this.transport.connected) return Promise.resolve();
+    if (this._state === SessionState.Disconnected) return Promise.resolve();
     const closed = new Promise<void>((r) => this.transport.once('close', () => r()));
     this.transport.close();
     return closed;
   }
 
-  /** Send an application message. Returns its MsgSeqNum. */
+  /**
+   * Send an application message. Returns its MsgSeqNum.
+   * The message is encoded and handed to the socket before this call returns; the
+   * returned promise only reports the result (or rejects if not logged on).
+   */
   async send(message: Message): Promise<number> {
     if (this._state !== SessionState.LoggedOn) {
       throw new FixSessionError(`Cannot send application message in state "${this._state}"`);
@@ -111,73 +125,117 @@ export class Session extends EventEmitter<SessionEvents> {
     return this.sendRaw(message);
   }
 
-  private sendRaw(message: Message, options: { persist?: boolean } = {}): Promise<number> {
-    const run = this.outboundQueue.then(() => this.writeNext(message, options));
-    this.outboundQueue = run.catch(() => undefined);
-    return run;
+  /**
+   * Send a TestRequest (35=1). The counterparty must answer with a Heartbeat carrying the
+   * same TestReqID, which arrives as an 'adminMessage'. Useful as an application-level ping.
+   * Returns the TestReqID used.
+   */
+  sendTestRequest(testReqId = `TEST-${Date.now()}`): string {
+    if (this._state !== SessionState.LoggedOn) {
+      throw new FixSessionError(`Cannot send TestRequest in state "${this._state}"`);
+    }
+    this.sendRaw(new Message(MsgType.TestRequest).set(Tag.TestReqID, testReqId));
+    return testReqId;
   }
 
-  private async writeNext(
-    message: Message,
-    { persist = !message.isAdmin }: { persist?: boolean },
-  ): Promise<number> {
-    const seq = await this.store.getNextSenderSeqNum();
+  /** Stamp the header, encode and write. Synchronous, so sequence numbers can never race. */
+  private sendRaw(message: Message, persist = !message.isAdmin): number {
+    const seq = this.nextSenderSeq++;
     message
       .set(Tag.SenderCompID, this.options.senderCompID)
       .set(Tag.TargetCompID, this.options.targetCompID)
       .set(Tag.MsgSeqNum, seq)
       .set(Tag.SendingTime, toUtcTimestamp());
     const raw = encode(message, this.options.beginString);
-    await this.store.setNextSenderSeqNum(seq + 1);
-    if (persist) await this.store.saveSent(seq, raw);
+    this.persist(this.store.setNextSenderSeqNum(seq + 1));
+    if (persist) this.persist(this.store.saveSent(seq, raw));
     this.transport.write(raw);
     this.lastSentAt = Date.now();
     this.emit('outbound', message, raw);
     return seq;
   }
 
-  private async onMessage(msg: Message, raw: Buffer): Promise<void> {
+  /** Issue a store write without waiting for it; failures surface as 'error' events. */
+  private persist(write: Promise<void>): void {
+    this.lastStoreWrite = write.catch((err: Error) => {
+      this.emit(
+        'error',
+        new FixSessionError(`MessageStore write failed: ${err.message}`, { cause: err }),
+      );
+    });
+  }
+
+  private setNextTarget(seq: number): void {
+    this.nextTargetSeq = seq;
+    this.persist(this.store.setNextTargetSeqNum(seq));
+  }
+
+  /** Process now if nothing async is pending; otherwise queue behind it to keep order. */
+  private dispatch(msg: Message, raw: Buffer): void {
+    if (this.inboundBusy) {
+      this.trackBusy(this.inboundBusy.then(() => this.process(msg, raw)));
+      return;
+    }
+    const pending = this.process(msg, raw);
+    if (pending) this.trackBusy(pending);
+  }
+
+  private trackBusy(work: Promise<void>): void {
+    const tracked: Promise<void> = work.finally(() => {
+      if (this.inboundBusy === tracked) this.inboundBusy = undefined;
+    });
+    this.inboundBusy = tracked;
+  }
+
+  /** Run onMessage, routing sync and async failures to 'error'. */
+  private process(msg: Message, raw: Buffer): Promise<void> | undefined {
+    try {
+      return this.onMessage(msg, raw)?.catch((err: Error) => void this.emit('error', err));
+    } catch (err) {
+      this.emit('error', err as Error);
+      return undefined;
+    }
+  }
+
+  private onMessage(msg: Message, raw: Buffer): Promise<void> | undefined {
     this.lastReceivedAt = Date.now();
     this.emit('inbound', msg, raw);
 
     const type = msg.msgType;
     const seq = msg.seqNum ?? 0;
 
-    if (type === MsgType.Logon && msg.get(Tag.ResetSeqNumFlag) === 'Y') {
-      await this.store.setNextTargetSeqNum(1);
-    }
+    if (type === MsgType.Logon && msg.get(Tag.ResetSeqNumFlag) === 'Y') this.setNextTarget(1);
     // SequenceReset is processed regardless of its own seq number.
     if (type === MsgType.SequenceReset) return this.onSequenceReset(msg);
 
-    const expected = await this.store.getNextTargetSeqNum();
+    const expected = this.nextTargetSeq;
     if (seq > expected) {
       // TODO: queue out-of-order messages and replay once the gap is filled.
-      await this.sendRaw(
+      this.sendRaw(
         new Message(MsgType.ResendRequest).set(Tag.BeginSeqNo, expected).set(Tag.EndSeqNo, 0),
       );
-      if (type !== MsgType.Logon) return;
+      if (type !== MsgType.Logon) return undefined;
     } else if (seq < expected) {
-      if (msg.get(Tag.PossDupFlag) === 'Y') return; // duplicate, ignore
+      if (msg.get(Tag.PossDupFlag) === 'Y') return undefined; // duplicate, ignore
       // Fatal per spec: send Logout and disconnect without waiting for a reply.
-      // (Waiting here would deadlock: this handler blocks the inbound queue.)
       const error = new FixSessionError(`MsgSeqNum too low: expected ${expected}, got ${seq}`);
-      await this.sendRaw(new Message(MsgType.Logout).set(Tag.Text, error.message));
+      this.sendRaw(new Message(MsgType.Logout).set(Tag.Text, error.message));
       this.setState(SessionState.LogoutSent);
       this.transport.close();
       throw error;
     } else {
-      await this.store.setNextTargetSeqNum(expected + 1);
+      this.setNextTarget(expected + 1);
     }
 
     if (msg.isAdmin) {
       this.emit('adminMessage', msg);
-      await this.onAdminMessage(msg);
-    } else {
-      this.emit('message', msg);
+      return this.onAdminMessage(msg);
     }
+    this.emit('message', msg);
+    return undefined;
   }
 
-  private async onAdminMessage(msg: Message): Promise<void> {
+  private onAdminMessage(msg: Message): Promise<void> | undefined {
     switch (msg.msgType) {
       case MsgType.Logon:
         this.setState(SessionState.LoggedOn);
@@ -187,7 +245,7 @@ export class Session extends EventEmitter<SessionEvents> {
         break;
       case MsgType.Logout:
         if (this._state !== SessionState.LogoutSent) {
-          await this.sendRaw(new Message(MsgType.Logout));
+          this.sendRaw(new Message(MsgType.Logout));
           this.setState(SessionState.LogoutSent);
         }
         this.emitLogout(msg);
@@ -197,15 +255,14 @@ export class Session extends EventEmitter<SessionEvents> {
         const hb = new Message(MsgType.Heartbeat);
         const id = msg.get(Tag.TestReqID);
         if (id !== undefined) hb.set(Tag.TestReqID, id);
-        await this.sendRaw(hb);
+        this.sendRaw(hb);
         break;
       }
       case MsgType.Heartbeat:
         if (msg.get(Tag.TestReqID) === this.pendingTestReqId) this.pendingTestReqId = undefined;
         break;
       case MsgType.ResendRequest:
-        await this.onResendRequest(msg);
-        break;
+        return this.onResendRequest(msg);
       case MsgType.Reject:
         this.emit(
           'error',
@@ -213,44 +270,52 @@ export class Session extends EventEmitter<SessionEvents> {
         );
         break;
     }
+    return undefined;
   }
 
-  private async onSequenceReset(msg: Message): Promise<void> {
+  private onSequenceReset(msg: Message): undefined {
     const newSeq = msg.getNumber(Tag.NewSeqNo);
     if (newSeq === undefined) throw new FixSessionError('SequenceReset missing NewSeqNo (36)');
-    await this.store.setNextTargetSeqNum(newSeq);
+    this.setNextTarget(newSeq);
     this.emit('adminMessage', msg);
+    return undefined;
   }
 
   /** Replay stored application messages with PossDupFlag; gap-fill admin messages. */
   private async onResendRequest(msg: Message): Promise<void> {
     const begin = msg.getNumber(Tag.BeginSeqNo) ?? 1;
     const end = msg.getNumber(Tag.EndSeqNo) ?? 0;
-    const nextSeq = await this.store.getNextSenderSeqNum();
+    const nextSeq = this.nextSenderSeq;
+    await this.lastStoreWrite; // make sure everything sent so far is in the store
     const stored = await this.store.getSent(begin, end);
     const last = end === 0 ? nextSeq - 1 : Math.min(end, nextSeq - 1);
 
     let cursor = begin;
-    const gapFill = (from: number, to: number) => {
-      const reset = new Message(MsgType.SequenceReset)
-        .set(Tag.SenderCompID, this.options.senderCompID)
-        .set(Tag.TargetCompID, this.options.targetCompID)
-        .set(Tag.MsgSeqNum, from)
-        .set(Tag.PossDupFlag, true)
-        .set(Tag.SendingTime, toUtcTimestamp())
-        .set(Tag.GapFillFlag, true)
-        .set(Tag.NewSeqNo, to);
-      this.transport.write(encode(reset, this.options.beginString));
+    const write = (message: Message) => {
+      this.transport.write(encode(message, this.options.beginString));
+      this.lastSentAt = Date.now();
     };
+    const gapFill = (from: number, to: number) =>
+      write(
+        new Message(MsgType.SequenceReset)
+          .set(Tag.SenderCompID, this.options.senderCompID)
+          .set(Tag.TargetCompID, this.options.targetCompID)
+          .set(Tag.MsgSeqNum, from)
+          .set(Tag.PossDupFlag, true)
+          .set(Tag.SendingTime, toUtcTimestamp())
+          .set(Tag.GapFillFlag, true)
+          .set(Tag.NewSeqNo, to),
+      );
 
     for (const { seq, raw } of stored) {
+      if (seq > last) break;
       if (seq > cursor) gapFill(cursor, seq);
       const original = decode(raw, { validate: false });
       original
         .set(Tag.PossDupFlag, true)
         .set(Tag.OrigSendingTime, original.get(Tag.SendingTime) ?? toUtcTimestamp())
         .set(Tag.SendingTime, toUtcTimestamp());
-      this.transport.write(encode(original, this.options.beginString));
+      write(original);
       cursor = seq + 1;
     }
     if (cursor <= last) gapFill(cursor, last + 1);
@@ -261,23 +326,26 @@ export class Session extends EventEmitter<SessionEvents> {
     const tickMs = Math.min(1000, this.heartbeatMs);
     this.heartbeatTimer = setInterval(() => {
       const now = Date.now();
-      if (now - this.lastSentAt >= this.heartbeatMs) {
-        void this.sendRaw(new Message(MsgType.Heartbeat)).catch((e: Error) =>
-          this.emit('error', e),
-        );
-      }
+      if (now - this.lastSentAt >= this.heartbeatMs) this.safeSend(new Message(MsgType.Heartbeat));
       const silence = now - this.lastReceivedAt;
       if (this.pendingTestReqId !== undefined && silence >= this.heartbeatMs * 2) {
         this.emit('error', new FixSessionError('Counterparty unresponsive; disconnecting'));
         this.transport.close();
       } else if (this.pendingTestReqId === undefined && silence >= this.heartbeatMs * 1.2) {
         this.pendingTestReqId = `TEST-${now}`;
-        void this.sendRaw(
-          new Message(MsgType.TestRequest).set(Tag.TestReqID, this.pendingTestReqId),
-        ).catch((e: Error) => this.emit('error', e));
+        this.safeSend(new Message(MsgType.TestRequest).set(Tag.TestReqID, this.pendingTestReqId));
       }
     }, tickMs);
     this.heartbeatTimer.unref();
+  }
+
+  /** Send from a timer: a failure (e.g. socket gone) becomes an 'error' event, not a throw. */
+  private safeSend(message: Message): void {
+    try {
+      this.sendRaw(message);
+    } catch (err) {
+      this.emit('error', err as Error);
+    }
   }
 
   private stopHeartbeat(): void {
@@ -289,6 +357,7 @@ export class Session extends EventEmitter<SessionEvents> {
     this.stopHeartbeat();
     this.parser.reset();
     this.pendingTestReqId = undefined;
+    this.inboundBusy = undefined;
     this.emitLogout(undefined);
     this.setState(SessionState.Disconnected);
   }

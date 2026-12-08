@@ -29,19 +29,36 @@ export function newOrder(clOrdId: string, { symbol, side, qty, price }: OrderSpe
 }
 
 /** Send an order and resolve with the first ExecutionReport for its ClOrdID. */
-export function placeOrder(session: Session, clOrdId: string, spec: OrderSpec, timeoutMs = 10_000) {
+export async function placeOrder(
+  session: Session,
+  clOrdId: string,
+  spec: OrderSpec,
+  timeoutMs = 10_000,
+): Promise<Msg> {
+  let cleanup = () => {};
+  // Listen before sending so a fast reply cannot be missed.
   const report = new Promise<Msg>((resolve, reject) => {
     const timer = setTimeout(() => {
-      session.off('message', onMessage);
+      cleanup();
       reject(new Error(`No ExecutionReport for ${clOrdId} within ${timeoutMs}ms`));
     }, timeoutMs);
     const onMessage = (m: Msg) => {
       if (m.msgType !== MsgType.ExecutionReport || m.get(Tag.ClOrdID) !== clOrdId) return;
+      cleanup();
+      resolve(m);
+    };
+    cleanup = () => {
       clearTimeout(timer);
       session.off('message', onMessage);
-      resolve(m);
     };
     session.on('message', onMessage);
   });
-  return session.send(newOrder(clOrdId, spec)).then(() => report);
+  try {
+    await session.send(newOrder(clOrdId, spec));
+  } catch (err) {
+    cleanup(); // no reply will come: drop the listener and timer
+    report.catch(() => undefined);
+    throw err;
+  }
+  return report;
 }

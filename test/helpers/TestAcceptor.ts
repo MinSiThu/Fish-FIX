@@ -11,6 +11,9 @@ export class TestAcceptor {
   private readonly sockets = new Set<net.Socket>();
   private seq = 1;
 
+  /** When set, behave like an expired sandbox: accept the Logon, then log out at once. */
+  logoutAfterLogon = false;
+
   constructor(
     private readonly compId = 'SERVER',
     private readonly beginString = 'FIX.4.4',
@@ -57,6 +60,7 @@ export class TestAcceptor {
             [Tag.EncryptMethod, 0],
             [Tag.HeartBtInt, msg.get(Tag.HeartBtInt) ?? 30],
           ]);
+          if (this.logoutAfterLogon) reply(MsgType.Logout);
           break;
         case MsgType.TestRequest:
           reply(MsgType.Heartbeat, [[Tag.TestReqID, msg.get(Tag.TestReqID) ?? '']]);
