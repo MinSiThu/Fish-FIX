@@ -53,7 +53,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "prepublishOnly": "npm run typecheck && npm run lint && npm test && npm run build",
-    "example": "tsx --env-file=.env examples/basic-client.ts",
+    "example": "tsx --env-file-if-exists=.env",
     "test:integration": "FIX_INTEGRATION=1 vitest run test/integration"
   },
   "devDependencies": {

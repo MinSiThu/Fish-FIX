@@ -12,6 +12,7 @@ export const MsgType = {
   NewOrderSingle: 'D',
   OrderCancelRequest: 'F',
   OrderCancelReplaceRequest: 'G',
+  OrderStatusRequest: 'H',
   MarketDataRequest: 'V',
   MarketDataSnapshotFullRefresh: 'W',
   MarketDataIncrementalRefresh: 'X',
@@ -54,5 +55,28 @@ export const OrdStatus = {
   PartiallyFilled: '1',
   Filled: '2',
   Canceled: '4',
+  PendingCancel: '6',
   Rejected: '8',
+  PendingNew: 'A',
+  PendingReplace: 'E',
+} as const;
+
+/** ExecType (150) values: what this ExecutionReport is telling you happened. */
+export const ExecType = {
+  New: '0',
+  Canceled: '4',
+  Replaced: '5',
+  PendingCancel: '6',
+  Rejected: '8',
+  PendingReplace: 'E',
+  Trade: 'F',
+  OrderStatus: 'I',
+} as const;
+
+/** TimeInForce (59) values. */
+export const TimeInForce = {
+  Day: '0',
+  GoodTillCancel: '1',
+  ImmediateOrCancel: '3',
+  FillOrKill: '4',
 } as const;

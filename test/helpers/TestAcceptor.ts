@@ -21,6 +21,11 @@ export class TestAcceptor {
     return (this.server.address() as net.AddressInfo).port;
   }
 
+  /** Abruptly drop every client connection (simulates a network failure). */
+  dropConnections(): void {
+    for (const s of this.sockets) s.destroy();
+  }
+
   async close(): Promise<void> {
     for (const s of this.sockets) s.destroy();
     await new Promise<void>((r) => this.server.close(() => r()));
@@ -57,22 +62,21 @@ export class TestAcceptor {
           reply(MsgType.Heartbeat, [[Tag.TestReqID, msg.get(Tag.TestReqID) ?? '']]);
           break;
         case MsgType.NewOrderSingle:
+          reply(MsgType.ExecutionReport, execReport(msg, '0', '0', msg.get(Tag.OrderQty)));
+          break;
+        case MsgType.OrderStatusRequest:
+          reply(MsgType.ExecutionReport, execReport(msg, 'I', '0', '0'));
+          break;
+        case MsgType.OrderCancelReplaceRequest:
           reply(MsgType.ExecutionReport, [
-            [Tag.ClOrdID, msg.get(Tag.ClOrdID) ?? ''],
-            [37, 'X1'],
-            [17, 'E1'],
-            [150, '0'],
-            [39, '0'],
-            [Tag.Symbol, msg.get(Tag.Symbol) ?? ''],
-            [Tag.Side, msg.get(Tag.Side) ?? ''],
-            [151, msg.get(Tag.OrderQty) ?? '0'],
-            [Tag.OrderQty, msg.get(Tag.OrderQty) ?? '0'],
-            [Tag.OrdType, msg.get(Tag.OrdType) ?? ''],
-            ...(msg.has(Tag.Price)
-              ? ([[Tag.Price, msg.get(Tag.Price)!]] as Array<[number, string]>)
-              : []),
-            [14, 0],
-            [6, 0],
+            ...execReport(msg, '5', '0', msg.get(Tag.OrderQty)),
+            [Tag.OrigClOrdID, msg.get(Tag.OrigClOrdID) ?? ''],
+          ]);
+          break;
+        case MsgType.OrderCancelRequest:
+          reply(MsgType.ExecutionReport, [
+            ...execReport(msg, '4', '4', '0'),
+            [Tag.OrigClOrdID, msg.get(Tag.OrigClOrdID) ?? ''],
           ]);
           break;
         case MsgType.Logout:
@@ -82,4 +86,29 @@ export class TestAcceptor {
       }
     });
   }
+}
+
+/** ExecutionReport fields echoing the request, with the given ExecType/OrdStatus/LeavesQty. */
+function execReport(
+  msg: Message,
+  execType: string,
+  ordStatus: string,
+  leaves: string | undefined,
+): Array<[number, string | number]> {
+  const fields: Array<[number, string | number]> = [
+    [Tag.ClOrdID, msg.get(Tag.ClOrdID) ?? ''],
+    [Tag.OrderID, 'X1'],
+    [Tag.ExecID, `E${Date.now()}`],
+    [Tag.ExecType, execType],
+    [Tag.OrdStatus, ordStatus],
+    [Tag.Symbol, msg.get(Tag.Symbol) ?? ''],
+    [Tag.Side, msg.get(Tag.Side) ?? ''],
+    [Tag.LeavesQty, leaves ?? '0'],
+    [Tag.OrderQty, msg.get(Tag.OrderQty) ?? '0'],
+    [Tag.CumQty, 0],
+    [Tag.AvgPx, 0],
+  ];
+  if (msg.has(Tag.OrdType)) fields.push([Tag.OrdType, msg.get(Tag.OrdType)!]);
+  if (msg.has(Tag.Price)) fields.push([Tag.Price, msg.get(Tag.Price)!]);
+  return fields;
 }

@@ -36,6 +36,8 @@ await client.send(
 );
 ```
 
+See [examples/](examples/README.md) for 9 runnable, commented examples, from a first logon to custom stores, reconnect logic and testing with a fake broker.
+
 ## Features
 
 - Encoding with automatic `BodyLength (9)` and `CheckSum (10)`
@@ -57,7 +59,7 @@ src/
   store/              MessageStore interface, MemoryStore
   utils/              UTC timestamp formatting
 test/                 Vitest suites + MockTransport helper
-examples/             Runnable usage examples
+examples/             Runnable, commented examples (see examples/README.md)
 ```
 
 ## Development
